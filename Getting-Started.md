@@ -1,3 +1,5 @@
+> **One binary:** [heedle](https://github.com/heedle-ai/heedle/wiki) serves this same UI. `heedle up` starts Temporal, a worker and the UI together. drawdown is also a library, `app.Run`, which takes the flags below.
+
 ## 1. Install and clone
 
 ```bash
@@ -91,7 +93,7 @@ The answer shows as text with the model and token counts. Change a source as in 
 
 ## Your own programs
 
-Type any program using `echo`, `source`, `assess`, `ask`, `agent` or `browse`. Errors show as you type, with line and column; **Run** is enabled only when the program compiles. To add commands, see [draft → Adding Commands](https://github.com/heedle-ai/draft/wiki/Adding-Commands), and register them in `cmd/drawdown/main.go` for both the registry and the worker.
+Type any program using `echo`, `source`, `assess`, `ask`, `agent` or `browse`. Errors show as you type, with line and column; **Run** is enabled only when the program compiles. To add commands, see [draft → Adding Commands](https://github.com/heedle-ai/draft/wiki/Adding-Commands), and register them in `app/app.go` for both the registry and the worker.
 
 ## Troubleshooting
 
