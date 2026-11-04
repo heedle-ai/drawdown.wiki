@@ -21,7 +21,7 @@ All responses are JSON except the diffs, which are plain text.
 
 | Method and path | Request | Response |
 |---|---|---|
-| `GET /api/info` | | `ref` (the default history), `temporalUI`, `namespace`, `commands`, `examples` |
+| `GET /api/info` | | `ref` (the default history), `temporalUI`, `namespace`, `commands`, `skills` (the commands that are skills), `about` (what each built-in command does, in a line: loom's `BuiltinCommands`, as its program writer tells Claude; the page reads only its own names from it), `examples` |
 | `GET /api/refs` | | `{"refs": [...], "default", "heads"}`: every history under `refs/loom/`, the default one even before its first run, and each one's head commit |
 | `GET /api/beliefs?ref=` | | `{"ref", "beliefs": [...]}`: the latest run of every question asked on that history (`loom.Beliefs`), each with `program`, `outputs` and `leaves` |
 | `POST /api/compile` | `{"program": "…"}` | `{"plan": …, "shape": …}` (`shape` is the program's composition, or null; see [the graph](#runs-steps-and-the-graph)), or `{"error", "line", "col"}` (200 either way; `line` and `col` only for syntax errors) |
@@ -57,6 +57,28 @@ All responses are JSON except the diffs, which are plain text.
 | `GET /api/blobdiff/{from}/{to}` | | One file's change: the unified diff of two blobs (warp's `DiffBlobs`), binary content reported but never printed. 400 unless both are full blob IDs; 413 if either is over 1 MiB (`MaxDiffBlob`), naming the `git diff` to run instead. Like `/api/diff`, it serves any object in the store by its full ID |
 
 Requests are limited to 1 MB, and unknown JSON fields and trailing data are rejected. Every `ref` (query parameter or body field) is optional and defaults to the server's `-ref`; otherwise it must be a valid ref under `refs/loom/` (400 if not).
+
+## The top bar
+
+[[/images/top-bar.png|alt=drawdown's top bar: the brand and the history picker on the left; Runs (underlined in blue, the current section), Skills with a count of 1, Schedules with 2 and Connectors with 2 on the right; then Temporal with an arrow, set apart by a thin line]]
+
+The header holds the brand and the **history** picker (or, on an agent's page, its name) on the left, and on the right drawdown's four sections: **Runs** (the home page), **Skills**, **Schedules** and **Connectors**. Each is an ordinary link to its page (`#/`, `#/skills`, `#/schedules`, `#/connectors`). The section you're in is underlined with a thread in its own colour and marked `aria-current="page"`; a page inside a section counts as that section, so a skill's page (`#/skill/…`) and a review (`#/review/…`) are Skills, and a run, a step, a diff and an agent's page are Runs. Which page a route shows and which section it's in both come from `lib.js`'s `page`, so they can't disagree; anything no page takes shows the home page, which is Runs.
+
+A small count beside a section says how many things there need you:
+
+| Beside | Counts | Read from |
+|---|---|---|
+| Skills | skills waiting for review | `GET /api/skills` (`skillsWaiting`) |
+| Schedules | schedules paused after a run failed or timed out: Temporal's own notes for that pause, not one from heedle or anywhere else | `GET /api/schedules` (`schedulesStopped`) |
+| Connectors | keys set nowhere, Claude's included, as the Connectors page counts them. A sign-in keeps its token as one of the connector's keys, so a connector signed in to counts once its token is gone; one whose sign-in has expired still has its token, so it isn't counted until a step finds the token can't be refreshed and says to sign in again | `GET /api/connectors` (`keysToSet`) |
+
+The bar asks once when the page loads and again whenever the route changes, never on a timer. When the Skills, Schedules or Connectors page loads its own answer, after an approval, a resumed schedule or a saved key too, it hands the bar that same answer, so the count beside it always agrees with the page. A screen reader reads each section with its count once, such as "Skills (1 waiting for review)". A count is shown only from an answer that is well formed; a request that fails, or an answer that isn't understood, shows no count, and nothing in the bar says so: the section's own page says what's wrong.
+
+**Temporal** comes last, quieter and set apart: it opens Temporal's Web UI (`-temporal-ui`) in a new tab, since it's a developer's tool rather than a part of drawdown.
+
+There's no commands count any more. It looked like a button and did nothing, and a list of commands wouldn't add anything: `/api/info` has only their names, and **New run**'s **Insert a command** row already lists every one, with what it inserts.
+
+On a narrow screen the sections take a row of their own under the brand, and Temporal moves up beside the history picker, still last for the keyboard; at 375 px wide nothing scrolls sideways, and a long agent name wraps. CI checks the bar in Chromium (`ui/topbar.check.js`, the `topbar` step): every route marks exactly its section, the bar fits at 375 and 1280 px in light and dark mode (and an agent's page at 320 px), every link is reached by keyboard with a visible focus ring, and broken answers give no count.
 
 ## Histories
 
@@ -133,6 +155,22 @@ What you typed stays in the box until it's answered. The box then asks **Change 
 
 **New run** starts with **Describe a task**: Claude, on a worker, writes the program from the commands and skills the worker has (loom's [program writer](https://github.com/heedle-ai/loom/wiki/How-It-Works#writing-programs)). The program goes into the editor, which compiles it and draws its plan, so you see every step before anything runs; Run submits it like any program.
 
+## Reading and editing programs
+
+Every program the page shows, on a proposal card, a run's page or in the editor, reads as draft reads it. One tokenizer (`lib.js`'s `tokens`) is draft's lexer rule for rule and in its order: comments (`;` anywhere, `//` where a token starts), whitespace, strings with draft's five escapes (`\n \t \r \" \\`), brackets and atoms. A string draft can't read is marked as an error. `testdata/tokens.json` holds programs that `TestInv_TokensAgreeWithDraft` reads with draft and `ui/lib.test.js` splits with the page, so the two can't drift.
+
+[[/images/program-viewer.png|alt=The program on a proposal card: brackets in four colours by depth, the pointed-at par form tinted teal with both its brackets outlined, agent and ask in their dyes, a long instruction folded with a more button, the grants maps and maps/directions underlined, and a muted italic comment]]
+
+- **Brackets** take their depth's colour, four in turn (each at least 4.5:1 on the page in both modes). Pointing at a bracket, or moving between brackets with the arrow keys once the program has focus, outlines it and its partner and tints the form between them. A bracket with no partner is marked as an error. Brackets inside strings and comments are text.
+- **Words** read by kind: `pipe` and `par` as structure, each command in its step's dye, skills in the skill dye. Hovering a command says what it does (`/api/info`'s `about`); a skill links to its page and says its description.
+- **Links.** In an agent step, each grant after the instruction (`"maps"`, `"maps/directions"`) links to **Connectors**, and says what it grants. `"browse"` says instead that it is a connector of that name, not the `browse` command. In a string, an `http` or `https` URL that starts a word opens in a new tab with `rel="noopener noreferrer"`; no other scheme is ever a link (`javascript:`, `data:`, and `blob:https://…` all stay text). Links are React elements, never HTML.
+- **Long strings** wrap with a hanging indent under their line, keeping the program's own line breaks and indents (a tab is 2 columns). A string over 240 characters folds to its start, with **more**. **Copy** puts the exact program on the clipboard, never the folded view.
+- **Long programs** stay quick: pointing at a bracket redraws only the lines of its form.
+
+[[/images/program-editor.png|alt=The editor in dark mode: a program whose pipe bracket is never closed, marked with a red wavy underline, the assess form at the cursor lit, and draft's error below: unclosed ( at end of input]]
+
+The **editor** under New run is [CodeMirror 5](https://codemirror.net/5/), its core only, coloured by the same tokenizer as you type, with the bracket at the cursor and its partner lit. It compiles as you type, as the plain field did. It keeps the program exactly as typed, pasted or composed with an input method: Enter adds a line break and nothing else, and a paste goes in as it is (CodeMirror's own paste would turn `\r\n` into `\n`). It puts in a program from outside (an example, Ask heedle's, one put back) only if it isn't one the editor itself sent, so the page never undoes an edit with an older program. It grows with the program up to 70% of the window, then scrolls, and colours only the lines in view, so its own work per keystroke stays small however long the program is. (A long program that compiles also redraws its composition graph as you type, which takes most of the time at thousands of steps.) Its cursor starts at the end, so a command inserted before you click goes after the program. **Tab** indents; to leave the editor by keyboard, press **Esc**, then **Tab**. If CodeMirror doesn't load, the editor is a plain text field.
+
 ## Writes
 
 A run whose agent steps queued writes ([loom → Writes](https://github.com/heedle-ai/loom/wiki/How-It-Works#writes)) shows them under **Writes** on its page: each connector and tool, its input, its status, and what came of it. While the run waits for approval, a write that needs it has **Approve** and **Decline** buttons; deciding signals the run, which runs the write once if approved. An agent step's own page lists every connector call it made (run by Anthropic's MCP connector or on the worker) and every write it queued, with what the step was granted. Inputs, outputs and errors are shown as text, with control and invisible format characters as `⟨U+XXXX⟩`.
@@ -143,13 +181,13 @@ drawdown's own worker (`-worker`) takes the same `-connectors FILE` as `loom wor
 
 [[/images/schedules.png|alt=The Schedules page: one schedule, shipment-check, at cron 0 9 * * 1-5 in UTC, with its next run, its program, a recent run linked, and Run now, Pause and Delete]]
 
-**Schedule…** beside **Run** makes a schedule of the program in the editor: a name, and every hour, 6 hours, day or week, or cron times in a time zone (your browser's, to begin with). It's [loom's schedule](https://github.com/heedle-ai/loom/wiki/How-It-Works#schedules): Temporal runs the program as compiled now, each run recorded like any other, on the history you're looking at. The **schedules** link opens the Schedules page (`#/schedules`): each schedule with when it runs (an interval counts from when it was made), or that it's paused and why (a run that fails pauses it), its history, its next run, its program, and links to its recent runs, with **Run now** (if a run of it is still going, the new one starts when that ends), **Pause** or **Resume**, and **Delete** (its runs' records stay). Each scheduled run's **Compare** finds the previous run of its program, scheduled or not, by the record's `Loom-Program`.
+**Schedule…** beside **Run** makes a schedule of the program in the editor: a name, and every hour, 6 hours, day or week, or cron times in a time zone (your browser's, to begin with). It's [loom's schedule](https://github.com/heedle-ai/loom/wiki/How-It-Works#schedules): Temporal runs the program as compiled now, each run recorded like any other, on the history you're looking at. **Schedules** in the top bar opens the Schedules page (`#/schedules`): each schedule with when it runs (an interval counts from when it was made), or that it's paused and why (a run that fails pauses it), its history, its next run, its program, and links to its recent runs, with **Run now** (if a run of it is still going, the new one starts when that ends), **Pause** or **Resume**, and **Delete** (its runs' records stay). Each scheduled run's **Compare** finds the previous run of its program, scheduled or not, by the record's `Loom-Program`.
 
 ## Connectors
 
 [[/images/connectors.png|alt=The Connectors page: Claude's key, not set, with a field to paste it; a remote maps connector whose one write waits for approval, its key in the keychain, with Replace and Remove; a local search connector in a container, its key in the keychain]]
 
-The **connectors** link opens the Connectors page (`#/connectors`): the MCP servers agent steps can be granted ([pirn → Connectors](https://github.com/heedle-ai/pirn/wiki/How-It-Works#connectors)), as the worker's connectors file (`-connectors`) has them now, and Claude's own key. Each connector shows whether it's remote or a local container, its tools, and its writes, and whether they wait for approval. Each key it needs shows where it's found: in the environment where heedle runs (which comes first), in your keychain, or not set. Paste a key and **Save** (or **Replace**), or **Remove** it: it goes straight from this page to this machine's keychain (pirn's `Keychain`), never to Temporal, Git or a log, and the page never gets a value back. Only a name a connector uses, or `ANTHROPIC_API_KEY`, can be set, and only from the machine heedle runs on, at localhost: a request through a proxy (with forwarding headers), or to a server given `-hosts`, is refused, because a proxy on this machine makes every request look local; use `heedle secret set` there. A connectors file that fails its check lists no connector, says why, and names no key, and the worker uses none of it until it's fixed; one connector the page can't read is left out and counted, never hiding the others or Claude's key. The worker reads its connectors file and its keys again for every step, so a key saved here, or a connector added to the file, is used from the next step, with no restart.
+**Connectors** in the top bar opens the Connectors page (`#/connectors`): the MCP servers agent steps can be granted ([pirn → Connectors](https://github.com/heedle-ai/pirn/wiki/How-It-Works#connectors)), as the worker's connectors file (`-connectors`) has them now, and Claude's own key. Each connector shows whether it's remote or a local container, its tools, and its writes, and whether they wait for approval. Each key it needs shows where it's found: in the environment where heedle runs (which comes first), in your keychain, or not set. Paste a key and **Save** (or **Replace**), or **Remove** it: it goes straight from this page to this machine's keychain (pirn's `Keychain`), never to Temporal, Git or a log, and the page never gets a value back. Only a name a connector uses, or `ANTHROPIC_API_KEY`, can be set, and only from the machine heedle runs on, at localhost: a request through a proxy (with forwarding headers), or to a server given `-hosts`, is refused, because a proxy on this machine makes every request look local; use `heedle secret set` there. A connectors file that fails its check lists no connector, says why, and names no key, and the worker uses none of it until it's fixed; one connector the page can't read is left out and counted, never hiding the others or Claude's key. The worker reads its connectors file and its keys again for every step, so a key saved here, or a connector added to the file, is used from the next step, with no restart.
 
 [[/images/connectors-catalog.png|alt=Searching the MCP Registry for maps: two servers with Add buttons, one needing a token; one that needs an X-API-Key header and one that runs as a local package, each saying why it can't be added here]]
 
@@ -161,7 +199,7 @@ The **connectors** link opens the Connectors page (`#/connectors`): the MCP serv
 
 ## Skills
 
-The **skills** link opens the Skills page (`#/skills`): every skill the store keeps ([treadle](https://github.com/heedle-ai/treadle/wiki)), with its description, newest version, and whether it was imported. A skill's page (`#/skill/<name>`) shows its `SKILL.md` as text, its files with their sizes, and every version, newest first, with where each was imported from; for a GitHub source, a link to the exact folder at the exact commit, built only from checked parts so it can only point at github.com.
+**Skills** in the top bar opens the Skills page (`#/skills`): every skill the store keeps ([treadle](https://github.com/heedle-ai/treadle/wiki)), with its description, newest version, and whether it was imported. A skill's page (`#/skill/<name>`) shows its `SKILL.md` as text, its files with their sizes, and every version, newest first, with where each was imported from; for a GitHub source, a link to the exact folder at the exact commit, built only from checked parts so it can only point at github.com.
 
 Wherever a step follows a skill, it says so with a badge naming the skill and the version its plan pins, linking to that version: on the graph (an opened step names `weather @72ba7cf`, and its arguments), in hover cards, in the run's outputs and in the step inspector. A run that pinned an older version opens that version, marked *not the newest*.
 
@@ -185,7 +223,7 @@ drawdown has no login. It's meant for your own machine, so it listens on `127.0.
 | An `Origin` header must match the host the UI was opened on (403 otherwise) | Scripts on another site calling the API |
 | The `Host` header must be localhost, a loopback address, or listed with `-hosts` (403 otherwise) | DNS rebinding: another site pointing its own name at your machine |
 
-All page content is rendered as text by React (the composition graph included), and diff2html escapes diff content.
+All page content is rendered as text by React (the composition graph included), and diff2html escapes diff content. A program's links are React elements to `http` and `https` URLs only (see [Reading and editing programs](#reading-and-editing-programs)).
 
 Every response also carries a **Content-Security-Policy**: scripts only from drawdown itself and `cdn.jsdelivr.net`, network requests only to drawdown, no plugins, no framing. If a library were ever compromised past its integrity hash, it still couldn't send your data anywhere else. Inline styles are allowed for the page's own style sheet.
 
@@ -195,19 +233,21 @@ These checks are tested in `TestGuard_RefusesCrossSiteAndRebinding`, `TestPage` 
 
 ## The page
 
-`static/index.html`, `static/lib.js` and `static/app.js`, embedded in the binary. `lib.js` holds the page's pure logic (reading outputs, durations, the timeline's span), which CI tests with Node (`node --test ui/lib.test.js`); every step output is read through its checked parse, so JSON that only looks like a page or an answer is shown as text. No build step: the libraries load from jsDelivr, each pinned to an exact version with a Subresource Integrity hash, so the browser refuses a file that doesn't match.
+`static/index.html`, `static/lib.js` and `static/app.js`, embedded in the binary. `lib.js` holds the page's pure logic (reading outputs, durations, the timeline's span), which CI tests with Node (`node --test ui/lib.test.js`), and CI opens the page in Chromium to check the top bar (`ui/topbar.check.js`); every step output is read through its checked parse, so JSON that only looks like a page or an answer is shown as text. No build step: the libraries load from jsDelivr, each pinned to an exact version with a Subresource Integrity hash, so the browser refuses a file that doesn't match.
 
 | Library | Version | Used for |
 |---|---|---|
 | React, ReactDOM | 18.3.1 (UMD) | Components |
 | htm | 3.1.1 | JSX-style markup without a compiler |
 | diff2html | 3.4.48 | Diff view |
+| CodeMirror | 5.65.21 (`lib/codemirror.js` and `.css`, no add-ons) | The program editor |
 
 Its two fonts, Bricolage Grotesque and JetBrains Mono, are served by drawdown itself from `static/fonts`, with their SIL Open Font License files, so the Content-Security-Policy keeps fonts to this server (`TestInv_FontsAreServedHere`).
 
 ## Tested
 
 - [Invariants](Invariants) lists every guarantee and its guard; CI checks it against the code.
+- `ui/browser.test.js` drives the program viewer and editor in headless Chromium (Playwright) on the real server with the fake Temporal (`TestServeForBrowser`), with the libraries served from their npm packages: typing, pasting and input-method text kept exactly, Tab and Esc, colours and compiling as you type, Copy, and links. CI runs it as the `browser` step.
 - `server_test.go` covers every endpoint, the security checks, the 200-record bound, and Temporal being down, against a fake Temporal that really runs plans in Temporal's test suite and records them with loom's `Recorder`, so compiles, runs, records and diffs are real.
 - The agent tabs were driven in headless Chromium against real records: reed visited a test site from a real browser in Podman, and its pages and a live frame were served through the fake Temporal. Checked: the tree, the named tab target, that opening an agent twice reuses its tab, each tab's title and icon, the live view, and recorded pages with their blocked requests. `TestInv_AgentTabs` checks the tab code in CI.
 - The redesigned pages (drawdown, timeline, graph, step inspector) were driven in headless Chromium in light and dark mode against demo records and a stand-in Temporal, with no console errors; the screenshots on these pages come from that run. The API they use is tested in CI (`TestInv_StepsComeFromTemporalHistory`, `TestSteps_ReportsTemporalErrorsWithoutFailing`).

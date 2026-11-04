@@ -1,6 +1,6 @@
 ## Ground rules
 
-- **Reuse, never rewrite.** The server composes draft, loom, Temporal's SDK and warp; the page uses React, htm and diff2html unmodified. If something seems to need modifying one of them, stop and ask first.
+- **Reuse, never rewrite.** The server composes draft, loom, Temporal's SDK and warp; the page uses React, htm, diff2html and CodeMirror unmodified. If something seems to need modifying one of them, stop and ask first.
 - **Read and submit only.** No endpoint edits history.
 - **No unescaped data in HTML.** Let React render text, the graphs included; never set HTML from data.
 - **Pin and hash every CDN file.** To upgrade one, change the version in `static/index.html` and recompute its hash from the npm package file:
@@ -24,4 +24,23 @@ go vet ./...
 go test -race ./...
 bash .github/invariants.sh
 bash .github/sri.sh
+node --test ui/lib.test.js
 ```
+
+The browser tests need Playwright 1.63.0 and its Chromium (Node 22, Go):
+
+```bash
+npm install --no-save --prefix /tmp/pw playwright@1.63.0
+/tmp/pw/node_modules/.bin/playwright install chromium
+NODE_PATH=/tmp/pw/node_modules node --test ui/browser.test.js
+```
+
+The top bar's check (CI's `topbar` step) opens the page in Chromium, so it needs Node 22 or later (CI uses 22) and Playwright 1.63 with its Chromium. It serves the page's files itself, takes the CDN files from their npm packages and answers the API from its own fixtures, so it needs no server:
+
+```bash
+npm install --no-save --no-audit --no-fund --prefix ~/.cache/drawdown-playwright playwright@1.63.0
+~/.cache/drawdown-playwright/node_modules/.bin/playwright install chromium
+NODE_PATH=~/.cache/drawdown-playwright/node_modules node ui/topbar.check.js
+```
+
+Give it a directory (`node ui/topbar.check.js shots`) to save its screenshots: the home page and a review, at 375 and 1280 px, light and dark.
